@@ -1,0 +1,91 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Data
+data/
+*.parquet
+*.csv
+*.json
+*.pkl
+*.pt
+*.h5
+*.ckpt
+
+# Models
+models/*.pt
+models/*.pkl
+models/*.h5
+models/checkpoint.pt
+models/autoencoder_model.pt
+models/lstm_model.pt
+
+# MLflow
+mlruns/
+mlflow.db
+
+# Checkpoints
+checkpoints/
+
+# Logs
+*.log
+logs/
+
+# Environment variables
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Docker
+.dockerignore
+
+# Kubernetes
+*.kubeconfig
+
+# Temporary files
+*.tmp
+*.temp
+training_curves.png
+lstm_training_curves.png
+lstm_predictions.png
+

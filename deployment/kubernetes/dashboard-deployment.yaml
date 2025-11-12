@@ -1,0 +1,125 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: power-grid-dashboard
+  namespace: power-grid
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: power-grid-dashboard
+  template:
+    metadata:
+      labels:
+        app: power-grid-dashboard
+    spec:
+      containers:
+      - name: dashboard
+        image: power-grid-system:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8501
+        env:
+        - name: KAFKA_BOOTSTRAP_SERVERS
+          value: "kafka:9092"
+        - name: MLFLOW_TRACKING_URI
+          value: "http://mlflow:5000"
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: aws-credentials
+              key: access-key-id
+              optional: true
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aws-credentials
+              key: secret-access-key
+              optional: true
+        command:
+        - streamlit
+        - run
+        - dashboard/app.py
+        - --server.port=8501
+        - --server.address=0.0.0.0
+        volumeMounts:
+        - name: config
+          mountPath: /app/config
+        - name: models
+          mountPath: /app/models
+        - name: data
+          mountPath: /app/data
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+      volumes:
+      - name: config
+        configMap:
+          name: power-grid-config
+      - name: models
+        persistentVolumeClaim:
+          claimName: models-pvc
+      - name: data
+        persistentVolumeClaim:
+          claimName: data-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: power-grid-dashboard
+  namespace: power-grid
+spec:
+  selector:
+    app: power-grid-dashboard
+  ports:
+  - port: 80
+    targetPort: 8501
+  type: LoadBalancer
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: models-pvc
+  namespace: power-grid
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-pvc
+  namespace: power-grid
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: power-grid-config
+  namespace: power-grid
+data:
+  config.yaml: |
+    # Configuration will be loaded from file
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aws-credentials
+  namespace: power-grid
+type: Opaque
+stringData:
+  access-key-id: ""
+  secret-access-key: ""
+
