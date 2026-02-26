@@ -21,13 +21,13 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def load_training_data(config_path='config/config.yaml', use_synthetic=True):
+def load_training_data(config_path='config/config.yaml', fetch_new=True):
     """
     Load training data
     
     Args:
         config_path: Path to configuration file
-        use_synthetic: Whether to generate synthetic data if real data not available
+        fetch_new: Whether to fetch new historical data if real data not available
         
     Returns:
         DataFrame with time-series training data
@@ -35,34 +35,22 @@ def load_training_data(config_path='config/config.yaml', use_synthetic=True):
     storage = PowerGridStorage(config_path=config_path)
     
     # Try to load from storage
-    df = storage.load_dataframe('training_data', format='parquet')
+    df = storage.load_dataframe('eia_training_data', format='parquet')
     
-    if df is None and use_synthetic:
-        logger.info("No training data found, generating synthetic time-series data...")
-        from data_ingestion.data_generator import PowerGridDataGenerator
-        from datetime import datetime, timedelta
+    if df is None and fetch_new:
+        logger.info("No training data found, fetching historical EIA time-series data...")
+        from data_ingestion.eia_fetcher import EIADataFetcher
         
-        generator = PowerGridDataGenerator(num_sensors=10, anomaly_probability=0.05)
+        # Fetch 90 days of historical data
+        fetcher = EIADataFetcher()
+        df = fetcher.fetch_historical_data(days=90)
         
-        # Generate time-series data
-        all_data = []
-        start_time = datetime.now() - timedelta(days=30)  # 30 days of data
-        
-        for i in range(7200):  # 7200 data points (30 days * 24 hours * 10 samples/hour)
-            batch = generator.generate_batch()
-            for point in batch:
-                point['timestamp'] = (start_time + timedelta(hours=i/10)).isoformat()
-                all_data.append(point)
-        
-        df = pd.DataFrame(all_data)
-        
-        # Convert timestamp
-        df['timestamp'] = pd.to_datetime(df['timestamp'])
-        df = df.sort_values('timestamp')
-        
-        # Save for future use
-        storage.save_dataframe(df, 'training_data', format='parquet')
-        logger.info(f"Generated and saved {len(df)} synthetic time-series samples")
+        if not df.empty:
+            # Save for future use
+            storage.save_dataframe(df, 'eia_training_data', format='parquet')
+            logger.info(f"Fetched and saved {len(df)} historical time-series samples")
+        else:
+            logger.error("Failed to fetch historical data")
     
     return df
 
@@ -83,7 +71,7 @@ def train_lstm(config_path='config/config.yaml'):
     # Load data
     df = load_training_data(config_path)
     
-    if df is None:
+    if df is None or df.empty:
         logger.error("No training data available")
         return
     
@@ -91,17 +79,21 @@ def train_lstm(config_path='config/config.yaml'):
     
     # Initialize model
     forecaster = TimeSeriesForecaster(
-        input_size=6,  # Number of features
+        input_size=model_config['input_dim'],
         hidden_size=model_config['hidden_units'],
         num_layers=model_config['num_layers'],
         learning_rate=model_config['learning_rate']
     )
     
     # Prepare data
+    features = model_config.get('features', ['demand'])
+    target_feature = features[-1] if features else 'demand'
+    
     X, y, _ = forecaster.prepare_data(
         df,
-        sequence_length=model_config['sequence_length'],
-        target_column='power_output'
+        feature_columns=features,
+        target_column=target_feature,
+        sequence_length=model_config['sequence_length']
     )
     
     logger.info(f"Created {len(X)} sequences of length {model_config['sequence_length']}")
@@ -122,7 +114,7 @@ def train_lstm(config_path='config/config.yaml'):
     with mlflow.start_run():
         # Log parameters
         mlflow.log_params({
-            'input_size': 6,
+            'input_size': model_config['input_dim'],
             'hidden_size': model_config['hidden_units'],
             'num_layers': model_config['num_layers'],
             'sequence_length': model_config['sequence_length'],

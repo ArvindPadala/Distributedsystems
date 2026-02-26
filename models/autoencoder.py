@@ -111,8 +111,7 @@ class AnomalyDetector:
             Normalized numpy array
         """
         if feature_columns is None:
-            feature_columns = ['voltage', 'current', 'temperature', 
-                             'vibration', 'power_output', 'frequency']
+            feature_columns = ['demand']
         
         X = df[feature_columns].values
         
@@ -246,7 +245,7 @@ class AnomalyDetector:
     
     def load_model(self, path):
         """Load model from file"""
-        checkpoint = torch.load(path, map_location=self.device)
+        checkpoint = torch.load(path, map_location=self.device, weights_only=False)
         self.model.load_state_dict(checkpoint['model_state_dict'])
         self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
         self.scaler = checkpoint['scaler']

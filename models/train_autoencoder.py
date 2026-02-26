@@ -21,13 +21,13 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def load_training_data(config_path='config/config.yaml', use_synthetic=True):
+def load_training_data(config_path='config/config.yaml', fetch_new=True):
     """
     Load training data
     
     Args:
         config_path: Path to configuration file
-        use_synthetic: Whether to generate synthetic data if real data not available
+        fetch_new: Whether to fetch new historical data if real data not available
         
     Returns:
         DataFrame with training data
@@ -35,19 +35,22 @@ def load_training_data(config_path='config/config.yaml', use_synthetic=True):
     storage = PowerGridStorage(config_path=config_path)
     
     # Try to load from storage
-    df = storage.load_dataframe('training_data', format='parquet')
+    df = storage.load_dataframe('eia_training_data', format='parquet')
     
-    if df is None and use_synthetic:
-        logger.info("No training data found, generating synthetic data...")
-        from data_ingestion.data_generator import PowerGridDataGenerator
+    if df is None and fetch_new:
+        logger.info("No training data found, fetching historical EIA data...")
+        from data_ingestion.eia_fetcher import EIADataFetcher
         
-        generator = PowerGridDataGenerator(num_sensors=50, anomaly_probability=0.1)
-        batch = generator.generate_batch(num_points=1000)  # Generate 50k samples
-        df = generator.to_dataframe(batch)
+        # Fetch 90 days of historical data for robust training
+        fetcher = EIADataFetcher()
+        df = fetcher.fetch_historical_data(days=90)
         
-        # Save for future use
-        storage.save_dataframe(df, 'training_data', format='parquet')
-        logger.info(f"Generated and saved {len(df)} synthetic samples")
+        if not df.empty:
+            # Save for future use
+            storage.save_dataframe(df, 'eia_training_data', format='parquet')
+            logger.info(f"Fetched and saved {len(df)} historical samples")
+        else:
+            logger.error("Failed to fetch historical data")
     
     return df
 
@@ -68,7 +71,7 @@ def train_autoencoder(config_path='config/config.yaml'):
     # Load data
     df = load_training_data(config_path)
     
-    if df is None:
+    if df is None or df.empty:
         logger.error("No training data available")
         return
     
@@ -83,7 +86,8 @@ def train_autoencoder(config_path='config/config.yaml'):
     )
     
     # Prepare data
-    X = detector.prepare_data(df)
+    features = model_config.get('features', ['demand'])
+    X = detector.prepare_data(df, feature_columns=features)
     
     # Split data
     X_train, X_test = train_test_split(X, test_size=0.2, random_state=42)

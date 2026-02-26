@@ -1,253 +1,133 @@
-# Power Grid Anomaly Detection and Predictive Maintenance System
+# ⚡ CAISO Renewable Energy Battery Optimizer
 
-A comprehensive end-to-end system for detecting anomalies and predicting maintenance needs in power grid infrastructure using real-time data streaming, machine learning, and cloud technologies.
+A comprehensive, end-to-end machine learning pipeline and interactive dashboard designed to optimize grid-scale battery storage operations. By ingesting live telemetry from the **California Independent System Operator (CAISO)** via the U.S. Energy Information Administration (EIA) API, this system predicts periods of extreme solar and wind over-generation.
 
-## 🏗️ Architecture Overview
+The core objective is to calculate and forecast **Net Load** (Total Grid Demand minus Renewable Generation). By analyzing this metric, the system signals exact 24-hour targets for optimal battery charging (when renewable energy is abundant and cheap) and discharging (when demand peaks and renewables are offline).
 
-```
-┌─────────────┐     ┌──────────────┐     ┌─────────────┐     ┌─────────────┐
-│ Data        │ --> │ Kafka        │ --> │ Spark       │ --> │ Data        │
-│ Generator   │     │ (Streaming)  │     │ Streaming   │     │ Storage     │
-└─────────────┘     └──────────────┘     └─────────────┘     └─────────────┘
-                                                                    │
-                                                                    ▼
-┌─────────────┐     ┌──────────────┐     ┌─────────────┐     ┌─────────────┐
-│ Streamlit   │ <-- │ MLflow       │ <-- │ Models      │ <-- │ Training    │
-│ Dashboard   │     │ (Tracking)  │     │ (Autoencoder │     │ Pipeline    │
-└─────────────┘     └──────────────┘     │  + LSTM)    │     └─────────────┘
-                                          └─────────────┘
-```
+---
 
-## 🚀 Features
+## 🏗️ Architecture & Data Flow
 
-- **Real-time Data Ingestion**: Kafka-based streaming pipeline for power grid sensor data
-- **Distributed Processing**: Spark Streaming for scalable real-time data processing
-- **Anomaly Detection**: Autoencoder-based deep learning model (95% F1-score)
-- **Time-Series Forecasting**: LSTM models for predictive maintenance scheduling
-- **Cloud Storage**: AWS S3 integration for petabyte-scale data management
-- **MLOps**: MLflow for model versioning and lifecycle management
-- **Containerization**: Docker and Kubernetes for scalable deployment
-- **Interactive Dashboard**: Streamlit with Plotly for real-time visualization
+The application relies on a modern, lightweight Python architecture designed for fast deployment, local ML inference, and real-time visualization.
 
-## 📁 Project Structure
-
-```
-.
-├── data_ingestion/
-│   ├── kafka_producer.py          # Kafka producer for sensor data
-│   ├── data_generator.py          # Simulated power grid sensor data
-│   └── spark_consumer.py          # Spark Streaming consumer
-├── models/
-│   ├── autoencoder.py              # Autoencoder for anomaly detection
-│   ├── lstm_forecaster.py          # LSTM for time-series forecasting
-│   ├── train_autoencoder.py       # Training script for autoencoder
-│   └── train_lstm.py              # Training script for LSTM
-├── storage/
-│   └── s3_utils.py                 # AWS S3 utilities
-├── mlflow_tracking/
-│   └── mlflow_config.py            # MLflow configuration
-├── dashboard/
-│   └── app.py                      # Streamlit dashboard
-├── deployment/
-│   ├── Dockerfile                  # Docker configuration
-│   ├── docker-compose.yml          # Docker Compose for local setup
-│   └── kubernetes/
-│       ├── kafka-deployment.yaml
-│       ├── spark-deployment.yaml
-│       └── dashboard-deployment.yaml
-├── config/
-│   └── config.yaml                 # Configuration file
-├── requirements.txt                # Python dependencies
-└── README.md                       # This file
+```text
+┌─────────────────┐       ┌─────────────────┐       ┌──────────────────────┐
+│  US EIA API     │       │  Data Fetcher   │       │ Local Parquet Cache  │
+│ (Live CAISO     ├──────►│ (eia_fetcher.py)├──────►│ (storage/s3_utils)   │
+│  Telemetry)     │       │                 │       │                      │
+└─────────────────┘       └─────────────────┘       └──────────┬───────────┘
+                                                               │
+                                         ┌─────────────────────┴─────────────────────┐
+                                         ▼                                           ▼
+                              ┌────────────────────┐                       ┌──────────────────┐
+                              │ PyTorch Autoencoder│                       │   PyTorch LSTM   │
+                              │ (Anomaly Detection)│                       │ (24-hr Forecast) │
+                              └──────────┬─────────┘                       └─────────┬────────┘
+                                         │                                           │
+                                         └─────────────────────┬─────────────────────┘
+                                                               ▼
+                                                    ┌────────────────────┐
+                                                    │ Streamlit Dashboard│
+                                                    │  (dashboard/app.py)│
+                                                    └────────────────────┘
 ```
 
-## 🛠️ Setup Instructions
+1. **Ingestion**: The data pipeline fetches the last 72 hours of hourly CAISO demand and physical generation by fuel type (specifically `SUN` and `WND`).
+2. **Feature Engineering**: The pipeline merges these streams, handles missing timestamps, and constructs the multi-dimensional tensor: `[Demand, Renewable_Generation, Net_Load]`.
+3. **Inference**:
+    - The **Autoencoder** evaluates the current state against a 90-day baseline to flag severe structural anomalies in the grid (e.g., massive solar dumping).
+    - The **LSTM** (Long Short-Term Memory) network generates a sequential 24-hour prediction of the Net Load trajectory.
+4. **Visualization**: Streamlit renders this data using glassmorphic UI components and Plotly area charts, issuing direct `CHARGE`, `DISCHARGE`, or `HOLD` commands.
+
+---
+
+## 🧩 Module Breakdown
+
+### 1. Data Ingestion (`data_ingestion/eia_fetcher.py`)
+Responsible for communicating with the `api.eia.gov/v2` endpoints. 
+- Performs parallel requests to pull both total grid demand (`v2/electricity/rto/region-data/data/`) and generation by fuel type (`v2/electricity/rto/fuel-type-data/data/`).
+- Filters generation data strictly for `SUN` (Solar) and `WND` (Wind) to dynamically calculate California's live Net Load.
+
+### 2. Machine Learning Core (`models/`)
+- **`autoencoder.py` & `train_autoencoder.py`**: A PyTorch-based neural network designed to compress and reconstruct the 3D feature array. If the reconstruction error breaches a statistical threshold (e.g., 95th percentile), the grid state is flagged as an "Extreme Curtailment Risk" (Anomaly).
+- **`lstm_forecaster.py` & `train_lstm.py`**: A deep sequential network configured with a `sequence_length` of 60 hours. It looks at the past 60 hours of multi-dimensional data to predict the next 24 hours of Net Load, enabling the dashboard's battery strategy logic.
+
+### 3. Frontend Dashboard (`dashboard/app.py`)
+A reactive Streamlit web application featuring 4 distinct analytical planes:
+- **CAISO Network Data**: Real-time KPI tracking and historical area-chart visualizations.
+- **Extremity Radar**: A scatter-plot overlay highlighting timestamps where the Autoencoder detected severe metric dislocations.
+- **Battery Strategy**: The core economic offering. Maps the LSTM's 24-hour forecast and renders colored decision-zones advising physical battery operations.
+- **Analytics**: Statistical summaries of current grid infrastructure.
+
+### 4. Storage & Config (`storage/`, `config/`)
+- **`s3_utils.py`**: Handles local persistence caching (saving Pandas DataFrames as `.parquet` files) so the Streamlit dashboard doesn't spam the EIA API on every page reload.
+- **`config.yaml`**: The central nervous system for hyperparameter tuning. Controls everything from the Autoencoder's hidden layers to the Streamlit layout intervals.
+
+---
+
+## 💡 Example Workflow: The "Duck Curve" Optimization
+
+In California, the "Duck Curve" represents the massive influx of solar energy during the day (10:00 AM - 4:00 PM), followed by a massive spike in general demand as the sun sets (6:00 PM - 9:00 PM) when everyone goes home and turns on appliances.
+
+**How this system handles it:**
+1. **12:00 PM**: The `eia_fetcher` detects that `Renewable_Generation` is spiking and `Net_Load` is dropping into negative territory. 
+2. **12:05 PM**: The LSTM accurately predicts that this Net Load valley will persist for another 4 hours before violently rocketing upwards at 6:00 PM.
+3. **12:06 PM**: The Streamlit dashboard's Battery Strategy tab immediately flags a **"CHARGE"** alert. Grid operators pump this effectively-free solar energy into their battery arrays.
+4. **6:30 PM**: The sun sets. Renewable generation drops to zero. Net Load spikes astronomically.
+5. **6:31 PM**: The dashboard flips to a **"DISCHARGE"** alert, advising operators to dump their stored battery power back into the grid at premium pricing, stabilizing the network and avoiding fossil-fuel peaker plants.
+
+---
+
+## 🛠️ Setup & Installation
 
 ### Prerequisites
+- Python 3.8 to 3.11
+- An active EIA Open Data API Key ([Register Here for Free](https://www.eia.gov/opendata/register.php))
 
-- Python 3.8+
-- Docker and Docker Compose (recommended for easiest setup)
-- Kubernetes cluster (optional, for production deployment)
-- AWS account with S3 access (optional - local storage fallback available)
-- Kafka and Zookeeper (optional - Docker Compose includes them)
-- Apache Spark (optional - for full streaming pipeline)
-
-**Note**: All components can run using free, open-source tools. See [QUICKSTART.md](QUICKSTART.md) for the fastest setup.
-
-### Installation
-
-#### Quick Start (Recommended)
-
-See [QUICKSTART.md](QUICKSTART.md) for the fastest way to get started.
-
-#### Manual Installation
-
-1. **Clone the repository**
+### 1. Clone & Environment setup
 ```bash
-git clone <repository-url>
-cd Disrtibutedsystems
-```
+git clone <your-repo-url>
+cd Distributedsystems
 
-2. **Run setup script**
-```bash
-./setup.sh
-```
-
-Or manually:
-
-```bash
-# Create virtual environment
-python -m venv venv
+# Create and activate a Virtual Environment
+python3 -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
-# Install dependencies
+# Install all dependencies
 pip install -r requirements.txt
-
-# Create directories
-mkdir -p data/storage models checkpoints
 ```
 
-3. **Configure environment** (optional)
+### 2. Environment Variables
+Create a file named `.env` in the root of the project directory and paste your API key:
 ```bash
-# Edit config/config.yaml with your settings
-# AWS credentials are optional - system uses local storage by default
+EIA_API_KEY=your_actual_api_key_here
 ```
 
-### Running the System
-
-#### Option 1: Docker Compose (Recommended for local development)
+### 3. Initializing the ML Models
+Before the dashboard can run, you must train the PyTorch models to understand the baseline geometry of the CAISO grid. The following scripts will automatically fetch 90 days of historical data and compile the network weights into the `models/` directory:
 
 ```bash
-docker-compose up -d
-```
-
-This will start:
-- Kafka and Zookeeper
-- Spark cluster
-- MLflow tracking server
-- Streamlit dashboard
-
-#### Option 2: Manual Setup
-
-1. **Start Kafka**
-```bash
-# Start Zookeeper
-bin/zookeeper-server-start.sh config/zookeeper.properties
-
-# Start Kafka
-bin/kafka-server-start.sh config/server.properties
-```
-
-2. **Start Data Ingestion**
-```bash
-python data_ingestion/kafka_producer.py
-```
-
-3. **Start Spark Streaming**
-```bash
-spark-submit data_ingestion/spark_consumer.py
-```
-
-4. **Train Models**
-```bash
+# Train the Anomaly detection radar
 python models/train_autoencoder.py
+
+# Train the 24-hour Battery Forecaster
 python models/train_lstm.py
 ```
+*Note: This process may take a few minutes depending on your CPU/GPU hardware. MLflow will automatically track the training metrics in `mlflow.db`.*
 
-5. **Start Dashboard**
+---
+
+## 🚀 Usage
+
+Once the models are compiled (`.pt` files in the `models/` folder), launch the interactive web dashboard:
+
 ```bash
 streamlit run dashboard/app.py
 ```
 
-## 📊 Usage
-
-### Data Ingestion
-
-The system simulates power grid sensor data including:
-- Voltage levels
-- Current readings
-- Temperature
-- Vibration
-- Power output
-- Frequency
-
-### Anomaly Detection
-
-The Autoencoder model identifies anomalies in real-time by:
-1. Learning normal patterns from historical data
-2. Computing reconstruction error
-3. Flagging deviations above threshold
-
-### Predictive Maintenance
-
-The LSTM model forecasts:
-- Equipment failure probability
-- Maintenance scheduling windows
-- Performance degradation trends
-
-### Dashboard
-
-Access the Streamlit dashboard at `http://localhost:8501` to:
-- View real-time sensor data
-- Monitor anomaly detections
-- Review maintenance predictions
-- Analyze historical trends
-
-## 🔧 Configuration
-
-Edit `config/config.yaml` to customize:
-- Kafka broker addresses
-- Spark cluster settings
-- AWS S3 credentials (optional - local storage used by default)
-- MLflow tracking URI
-- Model hyperparameters
-
-**Free Tier Note**: The system works completely free using local storage. AWS S3 is optional and only needed if you want cloud storage (free tier: 5GB for 12 months).
-
-## 🚢 Deployment
-
-### Docker
-
-Build and run containers:
-```bash
-docker build -t power-grid-system -f deployment/Dockerfile .
-docker run -p 8501:8501 power-grid-system
-```
-
-### Kubernetes
-
-Deploy to Kubernetes cluster:
-```bash
-kubectl apply -f deployment/kubernetes/
-```
-
-## 📈 Model Performance
-
-- **Autoencoder Anomaly Detection**: 95% F1-score
-- **LSTM Forecasting**: RMSE < 0.05 on normalized data
-- **Real-time Processing**: < 100ms latency per batch
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Push to the branch
-5. Create a Pull Request
+- Navigate to `http://localhost:8501`.
+- Use the sidebar configuration panel to expand the **Historical Context Window** (fetching 72 hours up to 30 days of data).
+- The dashboard operates on a dynamic auto-refresh loop, allowing it to function as a live monitoring station on a secondary screen.
 
 ## 📝 License
-
 MIT License
-
-## 👤 Author
-
-Power Grid Anomaly Detection System
-
-## 🙏 Acknowledgments
-
-- Apache Kafka for streaming infrastructure
-- Apache Spark for distributed processing
-- MLflow for MLOps capabilities
-- Streamlit for dashboard framework
-
-

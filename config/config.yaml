@@ -1,55 +1,19 @@
-# Power Grid Anomaly Detection System Configuration
+# CAISO Renewable Energy Battery Optimizer Configuration
 
-# Kafka Configuration
-kafka:
-  bootstrap_servers: "localhost:9092"
-  topic: "power-grid-sensors"
-  consumer_group: "spark-consumer"
-  auto_offset_reset: "earliest"
-
-# Spark Configuration
-spark:
-  app_name: "PowerGridStreaming"
-  master: "local[*]"
-  checkpoint_location: "./checkpoints"
-  batch_interval: 5  # seconds
-
-# AWS S3 Configuration
-aws:
-  s3_bucket: "power-grid-data"
-  region: "us-east-1"
-  access_key_id: ""  # Set via environment variable
-  secret_access_key: ""  # Set via environment variable
-
-# Google BigQuery Configuration (Alternative)
-bigquery:
-  project_id: ""
-  dataset: "power_grid"
-  table: "sensor_data"
-
-# Cassandra Configuration (Alternative)
-cassandra:
-  hosts: ["localhost"]
-  keyspace: "power_grid"
-  table: "sensor_data"
-
-# MLflow Configuration
-mlflow:
-  tracking_uri: "http://localhost:5000"
-  experiment_name: "power-grid-anomaly-detection"
-
-# Model Configuration
+# Model Hyperparameters
 models:
   autoencoder:
-    input_dim: 6  # Number of sensor features
+    input_dim: 3  # CAISO features: demand, renewable_generation, net_load
     encoding_dim: 32
     hidden_dims: [64, 32]
     learning_rate: 0.001
     batch_size: 128
     epochs: 100
     anomaly_threshold: 0.05
+    features: ['demand', 'renewable_generation', 'net_load']
     
   lstm:
+    input_dim: 3
     sequence_length: 60
     hidden_units: 50
     num_layers: 2
@@ -57,17 +21,15 @@ models:
     batch_size: 32
     epochs: 50
     forecast_horizon: 24  # hours
+    features: ['demand', 'renewable_generation', 'net_load']
 
-# Data Generator Configuration
-data_generator:
-  num_sensors: 10
-  update_interval: 1  # seconds
-  anomaly_probability: 0.05  # 5% chance of anomaly
+# MLflow Tracking Configuration
+mlflow:
+  tracking_uri: "sqlite:///mlflow.db"
+  experiment_name: "power-grid-anomaly-detection"
 
 # Dashboard Configuration
 dashboard:
   port: 8501
   host: "localhost"
   refresh_interval: 5  # seconds
-
-
